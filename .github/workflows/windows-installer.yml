@@ -148,8 +148,12 @@ jobs:
         run: npm ci
 
       - name: Run tests
+        shell: pwsh
         working-directory: desktop/installed
-        run: node --test test/*.test.js
+        run: |
+          $files = @(Get-ChildItem test -Filter '*.test.js' | ForEach-Object { $_.FullName })
+          if (-not $files) { throw 'No test files found' }
+          node --test @files
 
       - name: Build installer
         working-directory: desktop/installed
