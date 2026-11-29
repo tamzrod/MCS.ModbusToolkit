@@ -1,0 +1,280 @@
+name: Windows Installer
+
+on:
+  push:
+    branches:
+      - release/windows
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Pinned source for the Windows runtime payload. The Electron sources in
+  # desktop/installed match this MCS.OSJS revision byte-for-byte.
+  MCS_OSJS_COMMIT: f2c24a654b5d3d8c3a8f3e693c4206d3693688a4
+  MCS_OSJS_SHA256: d74e6b42cb915796fba4435a662839cdf3250d30a965b71c3950e7dfa5f4a290
+  NSSM_VERSION: 2.24-101-g897c7ad
+  NSSM_SHA256: 99F5045FFFBFFB745D67FE3A065A953C4A3D9C253B868892D9B685B0EE7D07B8
+  GO_VERSION: 1.25.0
+  NODE_VERSION: '20'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: desktop/installed/package-lock.json
+
+      - name: Fetch pinned runtime source and NSSM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceDir = Join-Path $env:RUNNER_TEMP 'mcs-osjs'
+          $archive = Join-Path $env:RUNNER_TEMP 'mcs-osjs.tar.gz'
+          curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o $archive "https://codeload.github.com/tamzrod/MCS.OSJS/tar.gz/$env:MCS_OSJS_COMMIT"
+          if ($LASTEXITCODE -ne 0) { throw "Runtime source download failed" }
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:MCS_OSJS_SHA256) {
+            throw "Runtime source checksum mismatch: expected $env:MCS_OSJS_SHA256, got $actual"
+          }
+          New-Item -ItemType Directory -Force -Path $sourceDir | Out-Null
+          tar -xzf $archive -C $sourceDir --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw "Runtime source extraction failed" }
+
+          $nssmArchive = Join-Path $env:RUNNER_TEMP 'nssm.zip'
+          $nssmUrl = "https://nssm.cc/ci/nssm-$env:NSSM_VERSION.zip"
+          $nssmOk = $false
+          for ($attempt = 1; $attempt -le 6; $attempt++) {
+            if (Test-Path $nssmArchive) { Remove-Item $nssmArchive -Force }
+            curl.exe -fsSL -o $nssmArchive $nssmUrl
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $nssmArchive)) {
+              $nssmHash = (Get-FileHash $nssmArchive -Algorithm SHA256).Hash.ToUpperInvariant()
+              if ($nssmHash -eq $env:NSSM_SHA256) { $nssmOk = $true; break }
+              Write-Host "NSSM checksum mismatch on attempt ${attempt}: $nssmHash"
+            }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $nssmOk) { throw "NSSM download or checksum verification failed: $nssmUrl" }
+          $nssmExtract = Join-Path $env:RUNNER_TEMP 'nssm'
+          Expand-Archive -Path $nssmArchive -DestinationPath $nssmExtract -Force
+          $nssmExe = Join-Path $nssmExtract "nssm-$env:NSSM_VERSION\win64\nssm.exe"
+          if (-not (Test-Path $nssmExe)) { throw "NSSM archive did not contain win64\nssm.exe" }
+
+          $binDir = Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\bin'
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          Copy-Item $nssmExe (Join-Path $binDir 'nssm.exe') -Force
+          Write-Host "Pinned MCS.OSJS source: $env:MCS_OSJS_COMMIT"
+          Write-Host "NSSM $env:NSSM_VERSION ready"
+
+      - name: Build Windows runtime binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceDir = Join-Path $env:RUNNER_TEMP 'mcs-osjs'
+          $binDir = Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\bin'
+          $env:CGO_ENABLED = '0'
+
+          Push-Location (Join-Path $sourceDir 'MMA2')
+          go build -trimpath -o (Join-Path $binDir 'mma2.exe') .\cmd\mma2
+          if ($LASTEXITCODE -ne 0) { throw "MMA2 build failed" }
+          go build -trimpath -o (Join-Path $binDir 'mma2-supervisor.exe') .\cmd\mma2-supervisor
+          if ($LASTEXITCODE -ne 0) { throw "MMA2 supervisor build failed" }
+          Pop-Location
+
+          Push-Location (Join-Path $sourceDir 'simulator')
+          go build -trimpath -o (Join-Path $binDir 'modbus-simulator-runtime.exe') .\cmd\modbus-simulator-runtime
+          if ($LASTEXITCODE -ne 0) { throw "Simulator runtime build failed" }
+          Pop-Location
+
+          Push-Location (Join-Path $sourceDir 'replicator')
+          go build -trimpath -o (Join-Path $binDir 'modbus-replicator-runtime.exe') .\cmd\modbus-replicator-runtime
+          if ($LASTEXITCODE -ne 0) { throw "Replicator runtime build failed" }
+          Pop-Location
+
+          Push-Location (Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\build\settings-access')
+          go build -trimpath -o (Join-Path $binDir 'mcs-settings-access.exe') .
+          if ($LASTEXITCODE -ne 0) { throw "Settings access helper build failed" }
+          Pop-Location
+
+      - name: Verify runtime payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binDir = Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\bin'
+          $required = @(
+            'nssm.exe',
+            'mma2.exe',
+            'mma2-supervisor.exe',
+            'modbus-simulator-runtime.exe',
+            'modbus-replicator-runtime.exe',
+            'mcs-settings-access.exe'
+          )
+          foreach ($name in $required) {
+            $path = Join-Path $binDir $name
+            if (-not (Test-Path $path)) { throw "Missing runtime binary: $name" }
+            $item = Get-Item $path
+            if ($item.Length -lt 65536) { throw "Runtime binary is suspiciously small: $name ($($item.Length) bytes)" }
+            $magic = [System.IO.File]::ReadAllBytes($path)[0..1]
+            if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { throw "Not a Windows PE image: $name" }
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$name  $($item.Length) bytes  sha256=$hash"
+          }
+
+      - name: Install dependencies
+        working-directory: desktop/installed
+        run: npm ci
+
+      - name: Run tests
+        working-directory: desktop/installed
+        run: node --test test/*.test.js
+
+      - name: Build installer
+        working-directory: desktop/installed
+        run: npm run dist:win
+
+      - name: Verify installer payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\dist'
+          $installer = Get-ChildItem $dist -Filter 'MCS-Modbus-Toolkit-*-Setup.exe' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $installer) { throw "Installer was not produced" }
+          if ($installer.Length -lt 1048576) { throw "Installer is suspiciously small: $($installer.Length) bytes" }
+          Write-Host "Installer: $($installer.FullName) ($($installer.Length) bytes)"
+
+          $required = @(
+            'nssm.exe',
+            'mma2.exe',
+            'mma2-supervisor.exe',
+            'modbus-simulator-runtime.exe',
+            'modbus-replicator-runtime.exe'
+          )
+          $unpacked = Join-Path $dist 'win-unpacked\resources\bin'
+          foreach ($name in $required) {
+            if (-not (Test-Path (Join-Path $unpacked $name))) { throw "Packaged app is missing $name" }
+          }
+
+          $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = 'C:\Program Files\7-Zip\7z.exe' }
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip is required to inspect the installer payload" }
+          $outer = Join-Path $env:RUNNER_TEMP 'installer-outer'
+          $inner = Join-Path $env:RUNNER_TEMP 'installer-inner'
+          Remove-Item $outer, $inner -Recurse -Force -ErrorAction SilentlyContinue
+          & $sevenZip x $installer.FullName "-o$outer" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract installer" }
+          $appArchive = Get-ChildItem $outer -Recurse -Filter 'app-64.7z' -File | Select-Object -First 1
+          if (-not $appArchive) { throw "Installer payload archive app-64.7z was not found" }
+          & $sevenZip x $appArchive.FullName "-o$inner" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract installer payload" }
+          foreach ($name in $required) {
+            $path = Join-Path $inner "resources\bin\$name"
+            if (-not (Test-Path $path)) { throw "Installer payload is missing resources\bin\$name" }
+            Write-Host "Installer contains resources\bin\$name ($((Get-Item $path).Length) bytes)"
+          }
+
+      - name: Smoke test install, launch, and uninstall
+        shell: pwsh
+        run: ./desktop/installed/build/smoke-install.ps1 -Installer (Get-ChildItem (Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\dist') -Filter 'MCS-Modbus-Toolkit-*-Setup.exe' -File | Select-Object -First 1).FullName
+
+      - name: Write checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'desktop\installed\dist'
+          $installer = Get-ChildItem $dist -Filter 'MCS-Modbus-Toolkit-*-Setup.exe' -File | Select-Object -First 1
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash  $($installer.Name)"
+          Set-Content -Path (Join-Path $dist "$($installer.Name).sha256") -Value $line -Encoding ascii
+          Write-Host $line
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            desktop/installed/dist/MCS-Modbus-Toolkit-*-Setup.exe
+            desktop/installed/dist/MCS-Modbus-Toolkit-*-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs
+          path: ${{ runner.temp }}/mcs-smoke
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: release-assets
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists; refusing to overwrite" }
+
+          $installer = Get-ChildItem 'release-assets' -Filter 'MCS-Modbus-Toolkit-*-Setup.exe' -File | Select-Object -First 1
+          $checksumFile = Get-ChildItem 'release-assets' -Filter '*.sha256' -File | Select-Object -First 1
+          if (-not $installer) { throw "Installer artifact is missing" }
+          if (-not $checksumFile) { throw "Checksum artifact is missing" }
+          $checksum = (Get-Content $checksumFile.FullName -Raw).Trim()
+
+          $notes = @"
+          MCS Modbus Toolkit $tag — Windows x64 installer.
+
+          Installer: $($installer.Name)
+          SHA256: $checksum
+
+          Built and smoke-tested from commit $env:GITHUB_SHA by workflow run $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID.
+
+          The installer bundles MMA2, MMA2 supervisor, Simulator, Replicator, NSSM, and the settings-access helper. Runtime binaries were built from the pinned MCS.OSJS source revision f2c24a654b5d3d8c3a8f3e693c4206d3693688a4; NSSM is version 2.24-101-g897c7ad from nssm.cc with SHA256 99F5045FFFBFFB745D67FE3A065A953C4A3D9C253B868892D9B685B0EE7D07B8.
+
+          The installer is not code-signed. Windows SmartScreen may warn on first launch.
+
+          Installation requires administrator approval to register the MCS-MMA2, MCS-Simulator, and MCS-Replicator services. Runtime data is stored under C:\ProgramData\MCS Modbus Toolkit\runtime and is not removed by uninstall.
+          "@
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -Path $notesPath -Value $notes -Encoding utf8
+
+          gh release create $tag $installer.FullName $checksumFile.FullName --repo $env:GITHUB_REPOSITORY --title "MCS Modbus Toolkit $tag" --notes-file $notesPath --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          Write-Host "Published $tag"
