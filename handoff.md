@@ -1,3 +1,16 @@
+# Handoff — MCS Modbus Toolkit
+
+**CURRENT: REL-01 — Windows testing pre-release**
+**Owner: OpenHands JR DEV**
+**Branch: release/v1-pre.1**
+**Directive: OPERATION CWAL**
+
+Read operation cwal.md and execute workflow/active_work/rel-01-windows-prerelease.md. The operator has authorized this branch's build, test, non-force push and conditional publication of the GitHub pre-release with both Windows x64 executables. No merge or main changes. Stop at the human Windows acceptance gate. Record blockers honestly; no stable release.
+
+---
+
+## Historical handoff (not active routing)
+
 # Handoff
 
 ## Current state
