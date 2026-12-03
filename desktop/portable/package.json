@@ -1,8 +1,12 @@
 {
   "name": "mcs-modbus-toolkit-portable",
-  "version": "0.1.1",
+  "version": "1.0.0-pre.1",
   "private": true,
   "description": "Standalone desktop toolkit for Modbus simulation, replication, and memory management, powered by MMA2. Portable edition.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tamzrod/MCS.ModbusToolkit.git"
+  },
   "main": "main.js",
   "scripts": {
     "start": "electron .",

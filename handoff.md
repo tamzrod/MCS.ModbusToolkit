@@ -1,11 +1,40 @@
 # Handoff — MCS Modbus Toolkit
 
 **CURRENT: REL-01 — Windows testing pre-release**
+**Status: BUILD PASS — human Windows acceptance PENDING. Stable release blocked.**
 **Owner: OpenHands JR DEV**
 **Branch: release/v1-pre.1**
 **Directive: OPERATION CWAL**
 
 Read operation cwal.md and execute workflow/active_work/rel-01-windows-prerelease.md. The operator has authorized this branch's build, test, non-force push and conditional publication of the GitHub pre-release with both Windows x64 executables. No merge or main changes. Stop at the human Windows acceptance gate. Record blockers honestly; no stable release.
+
+## REL-01 delivery record
+
+- Base checkout: `b419e466fb06f6e105486f4164b158752f2c3600` on `release/v1-pre.1`.
+- Backend payload built from MCS.OSJS `db9e51a71fecb04919f59b6242b6e5cd93f1af98`
+  (embedded MMA2 donor `a38687574645ada94c7a7f844152932afb09f147` plus
+  `--validate-stdin` hotfix `8c1a805a868dfaec41c5d2d11ab0bc7ec4a53ba0`).
+- NSSM `2.24-101-g897c7ad` verified against pinned SHA256.
+- Both editions versioned `1.0.0-pre.1`; lockfiles coherent.
+- PASS: backend Go tests, MMA2 persistence harness, Linux backend smoke,
+  toolkit-composed `mma2 --validate-stdin`, JS syntax checks, installed 44/44
+  node tests, portable 51/51 node tests, both Windows cross-builds and payload
+  inspection.
+- Artifacts: `MCS-Modbus-Toolkit-1.0.0-pre.1-Setup.exe` and
+  `MCS-Modbus-Toolkit-1.0.0-pre.1-Portable.exe`, published as an experimental
+  pre-release with `SHA256SUMS.txt`.
+- Full evidence, hashes, limitations and test instructions:
+  `docs/RELEASE-v1-pre.1.md`.
+
+### Next action — human Windows acceptance
+
+On a fresh Windows machine without Go, Node.js, Git or Docker, test the installed
+and portable editions separately. Launch, configure, Save & Apply, FC3 write and
+read, replication, MMA2 restart with persistence (State Sealing and RBE disabled),
+shutdown and relaunch, installer uninstall, and portable data retention. Disable
+random writers and use disposable memory. Do not claim acceptance on the
+operator's behalf. Stable release remains blocked until the operator records
+the result.
 
 ---
 

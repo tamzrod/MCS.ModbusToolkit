@@ -1,10 +1,12 @@
 # REL-01 — Windows testing pre-release
 
-Status: PROMOTED / CURRENT
-Stage: BUILD / CODE / RELEASE
+Status: BUILD PASS — WINDOWS ACCEPTANCE PENDING (stable release blocked)
+Stage: RELEASE / OPERATOR ACCEPTANCE
 Owner: OpenHands JR DEV
 Branch: release/v1-pre.1
 Next: Human Windows acceptance
+
+Delivery evidence: `docs/RELEASE-v1-pre.1.md` and `handoff.md`.
 
 ## Objective
 Publish an explicitly experimental GitHub pre-release v1-pre.1 of MCS Modbus Toolkit for clean Windows x64 testing, with installed and portable editions. No stable release or merge.
