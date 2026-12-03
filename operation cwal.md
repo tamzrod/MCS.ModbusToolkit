@@ -1,0 +1,3 @@
+# OPERATION CWAL
+
+Read PROJECT_IDENTITY.md, workflow/IDENTITY_MAP.md and handoff.md. Execute only the current promoted packet on release/v1-pre.1. OpenHands is JR DEV, authorized to build, test, commit and non-force push this branch and publish the requested GitHub pre-release if its gates pass. Work from a clean checkout; safe fetch/fast-forward only. Never change main, merge, force push, change host services or touch production data. No unrelated feature work. Record actual commands, results, artifacts and blockers. Stop on a failed or unavailable required gate; do not fabricate a PASS. Human clean-Windows acceptance remains separate. Do not mark this release stable.
